@@ -1,0 +1,15 @@
+{
+  "name": "context-hive",
+  "displayName": "Context Hive",
+  "version": "1.0.0",
+  "description": "Right side-panel monitor for conversation context headroom, usage blocks, subagents, swarms, and model quotas.",
+  "author": "Tensor-M",
+  "homepage": "https://github.com/Tensor-M/agy-Context-Hive",
+  "repository": "https://github.com/Tensor-M/agy-Context-Hive",
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Open Context Hive to check context usage and headroom",
+    "Show which tools or files use the most context here",
+    "Check context load across my swarm and subagents"
+  ]
+}

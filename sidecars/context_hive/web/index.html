@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="frame-src 'none'; child-src 'none'">
+  <title>Context</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+  <script src="/preload.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link id="ctx-fonts" rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:ROND,opsz,slnt,wdth,wght@0..100,6..144,-10..0,92..100,100..1000&family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app" class="ctx-app" data-testid="ctx-app">
+    <div id="ctx-loading" class="ctx-loading" data-testid="ctx-loading" aria-live="polite" aria-busy="true">
+      <div class="ctx-skel-header">
+        <span class="ctx-skel" style="width: 34%; height: 16px"></span>
+        <span class="ctx-skel" style="width: 24px; height: 24px; border-radius: 6px"></span>
+      </div>
+      <div class="ctx-skel-band">
+        <span class="ctx-skel" style="width: 40%; height: 14px"></span>
+        <span class="ctx-skel" style="width: 54%; height: 30px; margin-top: 12px"></span>
+        <span class="ctx-skel" style="width: 68%; height: 13px; margin-top: 8px"></span>
+        <span class="ctx-skel" style="width: 100%; height: 12px; margin-top: 16px; border-radius: 3px"></span>
+      </div>
+      <div class="ctx-skel-band">
+        <span class="ctx-skel" style="width: 34%; height: 14px"></span>
+        <span class="ctx-skel" style="width: 100%; height: 24px; margin-top: 12px"></span>
+        <span class="ctx-skel" style="width: 100%; height: 24px; margin-top: 10px"></span>
+        <span class="ctx-skel" style="width: 100%; height: 24px; margin-top: 10px"></span>
+        <span class="ctx-skel" style="width: 100%; height: 24px; margin-top: 10px"></span>
+      </div>
+      <div class="ctx-skel-band muted">
+        <span class="ctx-skel" style="width: 30%; height: 14px"></span>
+        <span class="ctx-skel" style="width: 100%; height: 16px; margin-top: 12px"></span>
+        <span class="ctx-skel" style="width: 100%; height: 16px; margin-top: 12px"></span>
+      </div>
+    </div>
+  </div>
+  <div id="ctx-toast" class="ctx-toast hidden" role="status" aria-live="polite" data-testid="ctx-toast"></div>
+  <div id="ctx-sr-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  <script src="/bees.js"></script>
+  <script src="/app.js"></script>
+  <script>
+    setTimeout(function () {
+      if (window.__ctxHiveBooted) return;
+      var app = document.getElementById('app');
+      if (!app) return;
+      app.innerHTML = '<div class="ctx-error-banner hard" role="alert" data-testid="ctx-error-banner"><span class="ctx-error-banner-text">Context failed to load.</span><button type="button" class="ctx-link-btn primary" onclick="location.reload()">Reload</button></div>';
+    }, 5000);
+  </script>
+</body>
+</html>
