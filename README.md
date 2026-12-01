@@ -1,6 +1,6 @@
 # Context Hive
 
-Right side-panel context monitor for Antigravity. Shows remaining headroom, token breakdown by block (system, tools, user, agent), subagents, swarm members, and model quotas.
+Right side-panel context monitor for Antigravity. Shows remaining headroom, token breakdown by block (system, tools, user, agent), subagents, and swarm members.
 
 <img src=".github/preview.png" width="360" alt="Context Hive">
 

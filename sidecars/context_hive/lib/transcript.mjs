@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { basename } from 'node:path';
 import { canonicalFileUri, isValidConversationId, statOf, transcriptPaths } from './appdata.mjs';
 import {
@@ -11,7 +11,6 @@ import {
   round1,
 } from './models.mjs';
 
-export const QUOTA_RE = /RESOURCE_EXHAUSTED|quota|\b429\b|exhausted your capacity|rate.?limit/i;
 const TRUNC_RE = /<truncated (\d+) bytes>/g;
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const STEP_ERROR_SETTLE_MS = 60 * 1000;
@@ -226,34 +225,8 @@ export function extractUserPromptSummary(content) {
   return oneLine(lines[0] || body || 'User message', 56);
 }
 
-function extractSystemQuotaEvent(content, createdAt) {
-  if (typeof content !== 'string' || !content) return null;
-  const wrapped = content.match(/<SYSTEM_MESSAGE>\s*([\s\S]*?)\s*<\/SYSTEM_MESSAGE>/i);
-  const body = (wrapped ? wrapped[1] : content).trim();
-  if (!body) return null;
-
-  if (
-    /Your assignment \(recorded on the board/i.test(body) ||
-    /(?:^|\n|content=)\s*\[swarm\]/i.test(body) ||
-    /content=Task id\s+"[^"]+"\s+finished/i.test(body) ||
-    /^Task id\s+"[^"]+"\s+finished/i.test(body)
-  ) {
-    return null;
-  }
-
-  const tagMatch = body.match(/(?:^|\n|content=)\s*(\[quota\][^\n]*)/i);
-  if (!tagMatch) return null;
-  const msg = oneLine(tagMatch[1], 160);
-  return {
-    kind: /exhausted|429|RESOURCE_EXHAUSTED/i.test(msg) ? 'exhausted' : 'low_quota',
-    message: msg,
-    timestamp: String(createdAt || ''),
-  };
-}
-
 function summarizeSystemMessage(content) {
   const raw = String(content || '');
-  if (/\[quota\]/i.test(raw)) return 'Quota notice';
   if (/\[swarm\]/i.test(raw)) return 'Swarm board nudge';
   if (/Your assignment \(recorded on the board/i.test(raw)) return 'Swarm worker brief';
   if (/background task/i.test(raw)) return 'Background task notice';
@@ -281,31 +254,6 @@ function parseJsonPayloadFromGeneric(content) {
   } catch {
     return null;
   }
-}
-
-function tryExtractQuotaSnapshotFromFull(fullPath, stepIndex) {
-  if (!fullPath || !existsSync(fullPath)) return null;
-  try {
-    const raw = readFileSync(fullPath, 'utf-8');
-    for (const line of raw.split('\n')) {
-      if (!line.trim() || !line.includes(`"step_index":${stepIndex}`)) continue;
-      const step = JSON.parse(line);
-      if (step.step_index !== stepIndex) continue;
-      const parsed = parseJsonPayloadFromGeneric(step.content);
-      if (parsed && parsed.quotas && typeof parsed.quotas === 'object') {
-        return {
-          observedAt: step.created_at || '',
-          models: Array.isArray(parsed.models) ? parsed.models : [],
-          displayNames: parsed.display_names && typeof parsed.display_names === 'object' ? parsed.display_names : {},
-          quotas: parsed.quotas,
-          quotaNote: typeof parsed.quota_note === 'string' ? parsed.quota_note : null,
-        };
-      }
-    }
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 function extractSubagentInfo(tc, genericContent, stepIndex) {
@@ -403,8 +351,8 @@ function buildTopConsumers(items, blockTokens, contextWindow) {
     }));
 }
 
-export function createEmptyContext(modelId = '', displayNamesMap = null) {
-  const model = resolveModelSpec(modelId, displayNamesMap);
+export function createEmptyContext(modelId = '') {
+  const model = resolveModelSpec(modelId);
   const contextWindow = model.contextWindow;
   return {
     model,
@@ -492,9 +440,7 @@ export function createEmptyContext(modelId = '', displayNamesMap = null) {
 export function parseTranscriptLines(rawLines, options = {}) {
   const now = options.now ?? Date.now();
   const mtime = options.mtime ?? 0;
-  const fullPath = options.fullPath || null;
   const fallbackModelId = options.modelId || '';
-  const displayNamesMap = options.displayNamesMap || null;
 
   const steps = [];
   for (const item of rawLines || []) {
@@ -531,12 +477,10 @@ export function parseTranscriptLines(rawLines, options = {}) {
     const settledToolError = last.status === 'ERROR' && mtime > 0 && now - mtime >= STEP_ERROR_SETTLE_MS;
     if (modelError || settledToolError) {
       const text = last.error || (modelError ? 'model error' : 'step failed');
-      failure = { kind: QUOTA_RE.test(text) ? 'quota' : 'error', text };
+      failure = { kind: 'error', text };
     }
   }
 
-  const quotaEvents = [];
-  const quotaSnapshots = [];
   const subagentInvocations = [];
   const plannerIndices = [];
   let firstUserText = '';
@@ -557,22 +501,6 @@ export function parseTranscriptLines(rawLines, options = {}) {
       firstUserText = extractUserPromptSummary(step.content);
     }
 
-    if (step.type === 'SYSTEM_MESSAGE' && typeof step.content === 'string') {
-      const qEv = extractSystemQuotaEvent(step.content, step.created_at);
-      if (qEv) quotaEvents.push(qEv);
-    }
-
-    if (step.type === 'ERROR_MESSAGE') {
-      const errText = oneLine(step.error || step.content || 'Model error', 180);
-      if (QUOTA_RE.test(errText)) {
-        quotaEvents.push({
-          kind: 'exhausted',
-          message: errText,
-          timestamp: String(step.created_at || ''),
-        });
-      }
-    }
-
     if (step.type === 'PLANNER_RESPONSE') {
       plannerIndices.push(i);
       activePlanner = step;
@@ -587,32 +515,13 @@ export function parseTranscriptLines(rawLines, options = {}) {
       const calls = Array.isArray(activePlanner.tool_calls) ? activePlanner.tool_calls : [];
       const tc = calls[genericOffset] || null;
       genericOffset++;
-      if (tc?.name === 'swarm' && unquote(tc.args?.action) === 'models') {
-        let snap = null;
-        const parsed = parseJsonPayloadFromGeneric(step.content);
-        if (parsed && parsed.quotas && typeof parsed.quotas === 'object') {
-          snap = {
-            observedAt: String(step.created_at || activePlanner.created_at || ''),
-            models: Array.isArray(parsed.models) ? parsed.models : [],
-            displayNames:
-              parsed.display_names && typeof parsed.display_names === 'object' ? parsed.display_names : {},
-            quotas: parsed.quotas,
-            quotaNote: typeof parsed.quota_note === 'string' ? parsed.quota_note : null,
-          };
-        } else if (Array.isArray(step.truncated_fields) && step.truncated_fields.includes('content')) {
-          snap = tryExtractQuotaSnapshotFromFull(fullPath, stepIdx);
-        }
-        if (snap) quotaSnapshots.push(snap);
-      } else if (tc?.name === 'invoke_subagent') {
+      if (tc?.name === 'invoke_subagent') {
         subagentInvocations.push(...extractSubagentInfo(tc, step.content, stepIdx));
       }
     }
   }
 
-  const latestDisplayNames = quotaSnapshots.length
-    ? { ...(displayNamesMap || {}), ...quotaSnapshots[quotaSnapshots.length - 1].displayNames }
-    : displayNamesMap;
-  const modelSpec = resolveModelSpec(latestModelId, latestDisplayNames);
+  const modelSpec = resolveModelSpec(latestModelId);
   const contextWindow = modelSpec.contextWindow;
 
   let basePromptTokens = 0;
@@ -997,8 +906,6 @@ export function parseTranscriptLines(rawLines, options = {}) {
     last,
     failure,
     firstUserText,
-    quotaEvents,
-    quotaSnapshots,
     subagentInvocations,
     context: {
       usedTokens,
@@ -1268,11 +1175,11 @@ export function analyzeConversationTranscript(appData, convId, options = {}) {
   const paths = transcriptPaths(appData, convId);
   const compactStat = statOf(paths.compact);
   if (compactStat.size >= 0) {
-    return analyzeTranscript(paths.compact, { ...options, fullPath: paths.full });
+    return analyzeTranscript(paths.compact, options);
   }
   const fullStat = statOf(paths.full);
   if (fullStat.size >= 0) {
-    return analyzeTranscript(paths.full, { ...options, fullPath: paths.full });
+    return analyzeTranscript(paths.full, options);
   }
   return null;
 }

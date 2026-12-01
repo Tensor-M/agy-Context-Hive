@@ -6,7 +6,6 @@ import {
   listLocalConversations,
 } from './appdata.mjs';
 import { formatCompactTokens, round1 } from './models.mjs';
-import { collectQuotas } from './quotas.mjs';
 import {
   deriveConversationStatus,
   discoverSubagents,
@@ -32,7 +31,7 @@ const STATUS_RANK = {
   killed: 5,
 };
 
-export function buildEmptySnapshot(reason = 'Open Context Hive inside a conversation to inspect live context usage.', now = Date.now()) {
+export function buildEmptySnapshot(now = Date.now()) {
   return {
     unchanged: false,
     conversationId: null,
@@ -43,16 +42,6 @@ export function buildEmptySnapshot(reason = 'Open Context Hive inside a conversa
     defaultSelectedAgentId: null,
     hive: null,
     agents: [],
-    quotas: {
-      available: false,
-      status: 'unavailable',
-      source: 'none',
-      reason,
-      observedAt: null,
-      plan: null,
-      models: [],
-      warnings: [],
-    },
   };
 }
 
@@ -315,7 +304,7 @@ export function buildContextSnapshotSync({
 
   const rawConv = typeof conversationId === 'string' ? conversationId.trim() : '';
   if (!rawConv) {
-    const empty = buildEmptySnapshot(undefined, now);
+    const empty = buildEmptySnapshot(now);
     if (!force && etag && etag === empty.etag) {
       return { status: 200, body: { unchanged: true, conversationId: null, etag: empty.etag } };
     }
@@ -336,7 +325,6 @@ export function buildContextSnapshotSync({
   const swarmLoc = locateSwarm(rawConv, dirs, now);
   const transcriptAnalyses = new Map();
   const transcriptKeys = [];
-  const quotaAgentEntries = [];
   const usedIds = new Set();
 
   let agents = [];
@@ -345,7 +333,6 @@ export function buildContextSnapshotSync({
   let rootId = rawConv;
   let boardSummary = null;
   let swarmKeyPart = 'noswarm';
-  let activeModelId = '';
 
   const analyzeHelper = (appData, convId, modelHint = '') => {
     const entry = analyzeConversationTranscript(appData, convId, { modelId: modelHint, now });
@@ -389,7 +376,6 @@ export function buildContextSnapshotSync({
       const contextObj = analysis?.context || fallback.context;
       const agentId = makeUniqueAgentId(name, usedIds);
       const isCurrentPane = mConvId === rawConv;
-      if (isCurrentPane && modelObj.id !== 'unknown') activeModelId = modelObj.id;
 
       agents.push({
         id: agentId,
@@ -414,10 +400,6 @@ export function buildContextSnapshotSync({
         },
         transcriptMtime: analysis?.mtime || 0,
       });
-
-      if (analysis) {
-        quotaAgentEntries.push({ agentId, agentName: name, analysis });
-      }
     }
 
     if (!title) {
@@ -468,10 +450,6 @@ export function buildContextSnapshotSync({
         boardStats: null,
         transcriptMtime: analysis?.mtime || 0,
       });
-
-      if (analysis) {
-        quotaAgentEntries.push({ agentId, agentName: sub.name, analysis });
-      }
     }
   } else {
     const convAppData = findConversationAppData(rawConv, dirs);
@@ -498,7 +476,6 @@ export function buildContextSnapshotSync({
     const fallback = createEmptyContext('');
     const pModel = primaryAnalysis?.model || fallback.model;
     const pContext = primaryAnalysis?.context || fallback.context;
-    activeModelId = pModel.id !== 'unknown' ? pModel.id : '';
 
     const primaryId = makeUniqueAgentId(mode === 'subagents' ? 'parent' : 'solo', usedIds);
     agents.push({
@@ -519,10 +496,6 @@ export function buildContextSnapshotSync({
       boardStats: null,
       transcriptMtime: primaryAnalysis?.mtime || 0,
     });
-
-    if (primaryAnalysis) {
-      quotaAgentEntries.push({ agentId: primaryId, agentName: title, analysis: primaryAnalysis });
-    }
 
     for (const sub of subagents) {
       const trEntry = sub.appData ? analyzeHelper(sub.appData, sub.conversationId) : null;
@@ -550,26 +523,10 @@ export function buildContextSnapshotSync({
         boardStats: null,
         transcriptMtime: analysis?.mtime || 0,
       });
-
-      if (analysis) {
-        quotaAgentEntries.push({ agentId: subId, agentName: sub.name, analysis });
-      }
     }
   }
 
   agents = sortAgents(agents);
-  if (!activeModelId && agents.length > 0 && agents[0].model.id !== 'unknown') {
-    activeModelId = agents[0].model.id;
-  }
-
-  const quotas = collectQuotas({
-    activeModelId,
-    agentEntries: quotaAgentEntries,
-    appDataDirs: dirs,
-    scanGlobal: !env.CONTEXT_HIVE_DISABLE_GLOBAL_QUOTA_SCAN,
-    now,
-    env,
-  });
 
   const digestInput = [
     rawConv,
@@ -578,9 +535,6 @@ export function buildContextSnapshotSync({
     swarmKeyPart,
     transcriptKeys.sort().join(','),
     agents.map((a) => `${a.id}:${a.status}:${a.context.usedTokens}`).join(','),
-    quotas.status,
-    quotas.observedAt || '',
-    quotas.warnings.length,
   ].join('|');
 
   const computedEtag = `v1|${rawConv.slice(0, 8)}|${mode}|${createHash('sha256').update(digestInput).digest('hex').slice(0, 16)}`;
@@ -608,7 +562,6 @@ export function buildContextSnapshotSync({
       defaultSelectedAgentId: hive ? 'hive' : (agents[0]?.id || null),
       hive,
       agents,
-      quotas,
     },
   };
 }
@@ -683,7 +636,7 @@ export async function buildContextSnapshot({
 
   const rawConv = typeof conversationId === 'string' ? conversationId.trim() : '';
   if (!rawConv) {
-    const empty = buildEmptySnapshot(undefined, now);
+    const empty = buildEmptySnapshot(now);
     if (!force && etag && etag === empty.etag) {
       return { status: 200, body: { unchanged: true, conversationId: null, etag: empty.etag } };
     }
@@ -704,7 +657,6 @@ export async function buildContextSnapshot({
   const swarmLoc = locateSwarm(rawConv, dirs, now);
   const transcriptAnalyses = new Map();
   const transcriptKeys = [];
-  const quotaAgentEntries = [];
   const usedIds = new Set();
 
   let agents = [];
@@ -713,7 +665,6 @@ export async function buildContextSnapshot({
   let rootId = rawConv;
   let boardSummary = null;
   let swarmKeyPart = 'noswarm';
-  let activeModelId = '';
 
   const analyzeHelper = (appData, convId, modelHint = '') => {
     const entry = analyzeConversationTranscript(appData, convId, { modelId: modelHint, now });
@@ -757,7 +708,6 @@ export async function buildContextSnapshot({
       const contextObj = analysis?.context || fallback.context;
       const agentId = makeUniqueAgentId(name, usedIds);
       const isCurrentPane = mConvId === rawConv;
-      if (isCurrentPane && modelObj.id !== 'unknown') activeModelId = modelObj.id;
 
       agents.push({
         id: agentId,
@@ -782,10 +732,6 @@ export async function buildContextSnapshot({
         },
         transcriptMtime: analysis?.mtime || 0,
       });
-
-      if (analysis) {
-        quotaAgentEntries.push({ agentId, agentName: name, analysis });
-      }
     }
 
     if (!title) {
@@ -836,10 +782,6 @@ export async function buildContextSnapshot({
         boardStats: null,
         transcriptMtime: analysis?.mtime || 0,
       });
-
-      if (analysis) {
-        quotaAgentEntries.push({ agentId, agentName: sub.name, analysis });
-      }
     }
   } else {
     const convAppData = findConversationAppData(rawConv, dirs);
@@ -866,7 +808,6 @@ export async function buildContextSnapshot({
     const fallback = createEmptyContext('');
     const pModel = primaryAnalysis?.model || fallback.model;
     const pContext = primaryAnalysis?.context || fallback.context;
-    activeModelId = pModel.id !== 'unknown' ? pModel.id : '';
 
     const primaryId = makeUniqueAgentId(mode === 'subagents' ? 'parent' : 'solo', usedIds);
     agents.push({
@@ -887,10 +828,6 @@ export async function buildContextSnapshot({
       boardStats: null,
       transcriptMtime: primaryAnalysis?.mtime || 0,
     });
-
-    if (primaryAnalysis) {
-      quotaAgentEntries.push({ agentId: primaryId, agentName: title, analysis: primaryAnalysis });
-    }
 
     for (const sub of subagents) {
       const trEntry = sub.appData ? analyzeHelper(sub.appData, sub.conversationId) : null;
@@ -918,26 +855,10 @@ export async function buildContextSnapshot({
         boardStats: null,
         transcriptMtime: analysis?.mtime || 0,
       });
-
-      if (analysis) {
-        quotaAgentEntries.push({ agentId: subId, agentName: sub.name, analysis });
-      }
     }
   }
 
   agents = sortAgents(agents);
-  if (!activeModelId && agents.length > 0 && agents[0].model.id !== 'unknown') {
-    activeModelId = agents[0].model.id;
-  }
-
-  const quotas = collectQuotas({
-    activeModelId,
-    agentEntries: quotaAgentEntries,
-    appDataDirs: dirs,
-    scanGlobal: !env.CONTEXT_HIVE_DISABLE_GLOBAL_QUOTA_SCAN,
-    now,
-    env,
-  });
 
   const digestInput = [
     rawConv,
@@ -946,9 +867,6 @@ export async function buildContextSnapshot({
     swarmKeyPart,
     transcriptKeys.sort().join(','),
     agents.map((a) => `${a.id}:${a.status}:${a.context.usedTokens}`).join(','),
-    quotas.status,
-    quotas.observedAt || '',
-    quotas.warnings.length,
   ].join('|');
 
   const computedEtag = `v1|${rawConv.slice(0, 8)}|${mode}|${createHash('sha256').update(digestInput).digest('hex').slice(0, 16)}`;
@@ -976,7 +894,6 @@ export async function buildContextSnapshot({
       defaultSelectedAgentId: hive ? 'hive' : (agents[0]?.id || null),
       hive,
       agents,
-      quotas,
     },
   };
 }

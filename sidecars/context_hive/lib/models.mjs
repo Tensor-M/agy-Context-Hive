@@ -50,7 +50,7 @@ function humanizeModelId(rawId) {
   return `${base}${suffix}`;
 }
 
-export function resolveModelSpec(modelId, displayNamesMap = null) {
+export function resolveModelSpec(modelId) {
   const raw = typeof modelId === 'string' ? modelId.trim() : '';
   if (!raw) {
     return {
@@ -62,15 +62,12 @@ export function resolveModelSpec(modelId, displayNamesMap = null) {
   }
 
   const lower = raw.toLowerCase();
-  const overrideName = displayNamesMap && typeof displayNamesMap[raw] === 'string'
-    ? displayNamesMap[raw]
-    : null;
 
   if (Object.hasOwn(EXACT_MODELS, lower)) {
     const spec = EXACT_MODELS[lower];
     return {
       id: raw,
-      displayName: overrideName || spec.displayName,
+      displayName: spec.displayName,
       contextWindow: spec.contextWindow,
       contextWindowEstimated: false,
     };
@@ -79,7 +76,7 @@ export function resolveModelSpec(modelId, displayNamesMap = null) {
   if (/^gemini-(?:4|3|2\.5|pro-orchestrator)/.test(lower)) {
     return {
       id: raw,
-      displayName: overrideName || humanizeModelId(raw),
+      displayName: humanizeModelId(raw),
       contextWindow: 1_000_000,
       contextWindowEstimated: false,
     };
@@ -88,7 +85,7 @@ export function resolveModelSpec(modelId, displayNamesMap = null) {
   if (/^claude-(?:opus|sonnet)-5(?:[-.]5)?/.test(lower)) {
     return {
       id: raw,
-      displayName: overrideName || humanizeModelId(raw),
+      displayName: humanizeModelId(raw),
       contextWindow: 1_000_000,
       contextWindowEstimated: false,
     };
@@ -98,7 +95,7 @@ export function resolveModelSpec(modelId, displayNamesMap = null) {
     const is1m = /(?:^|[-_])1m(?:$|[-_])/.test(lower);
     return {
       id: raw,
-      displayName: overrideName || humanizeModelId(raw),
+      displayName: humanizeModelId(raw),
       contextWindow: is1m ? 1_000_000 : 200_000,
       contextWindowEstimated: false,
     };
@@ -106,7 +103,7 @@ export function resolveModelSpec(modelId, displayNamesMap = null) {
 
   return {
     id: raw,
-    displayName: overrideName || humanizeModelId(raw),
+    displayName: humanizeModelId(raw),
     contextWindow: 1_000_000,
     contextWindowEstimated: true,
   };
@@ -138,13 +135,4 @@ export function formatCompactTokens(tokens) {
   if (n >= 10_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
   return String(n);
-}
-
-export function modelFamilyKey(modelId) {
-  const lower = String(modelId || '').toLowerCase();
-  if (lower.startsWith('gemini-4-') || lower.startsWith('gemini-pro-orchestrator')) return 'gemini-4';
-  if (lower.startsWith('claude-opus-5-5') || lower.startsWith('claude-sonnet-5-5')) return 'claude-5-5';
-  if (lower.startsWith('gemini-2.5') || lower.startsWith('gemini-3')) return 'gemini-legacy';
-  if (lower.startsWith('claude-')) return 'claude-legacy';
-  return lower || 'other';
 }

@@ -28,7 +28,6 @@ const POLL_WORKING_MS = 1500;
 const POLL_IDLE_MS = 3000;
 const POLL_HIDDEN_MS = 60000;
 const FETCH_TIMEOUT_MS = 8000;
-const COUNTDOWN_TICK_MS = 30000;
 const DELTA_FLASH_MS = 2300;
 const COMPACTION_NOTE_THRESHOLD_PCT = 75;
 const CRITICAL_ANNOUNCE_PCT = 93;
@@ -175,22 +174,6 @@ function fmtPct(p) {
   if (val < 0.1) return '<0.1%';
   if (val >= 10 && Math.abs(val - Math.round(val)) < 0.05) return `${Math.round(val)}%`;
   return `${val.toFixed(1)}%`;
-}
-
-function fmtCountdown(isoStr) {
-  if (!isoStr) return '';
-  const targetMs = Date.parse(isoStr);
-  if (!Number.isFinite(targetMs)) return '';
-  const diffSec = Math.round((targetMs - Date.now()) / 1000);
-  if (diffSec <= 0) return 'Resetting...';
-  if (diffSec < 60) return '<1m';
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  if (hrs < 48) return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ${hrs % 24}h`;
 }
 
 function fmtAgo(ts) {
@@ -860,81 +843,6 @@ function renderBreakdownLedger(snap, target) {
   </section>`;
 }
 
-function renderQuotasBand(snap) {
-  const quotas = snap?.quotas;
-  if (!quotas) return '';
-
-  const planParts = [];
-  if (quotas.plan?.tierName) planParts.push(quotas.plan.tierName);
-  if (Number.isFinite(quotas.plan?.creditsRemaining)) {
-    planParts.push(`${fmtExact(quotas.plan.creditsRemaining)} cr`);
-  } else if (quotas.plan?.aiCreditsEnabled) {
-    planParts.push('AI Credits');
-  }
-  const planMeta = planParts.length
-    ? `<span class="ctx-quota-plan">${esc(planParts.join(' · '))}</span>`
-    : '';
-
-  const warnings = Array.isArray(quotas.warnings) ? quotas.warnings : [];
-  const warningsHtml = warnings.length
-    ? `<div class="ctx-quota-warnings">${warnings.map((w) => `<div class="ctx-quota-warn${w.kind === 'exhausted' ? ' exhausted' : ''}">
-        ${ICONS.alert}
-        <span><strong>${esc(w.agentName)}</strong>: ${esc(w.message)}</span>
-      </div>`).join('')}</div>`
-    : '';
-
-  let bodyHtml = '';
-  if (quotas.available && Array.isArray(quotas.models) && quotas.models.length > 0) {
-    const hasActiveModel = quotas.models.some((m) => m.isActiveModel);
-    const rows = quotas.models.map((m) => {
-      const pct = Math.max(0, Math.min(100, Math.round(Number(m.remainingPercent) || 0)));
-      const level = pct < 20 ? ' low' : pct <= 50 ? ' warn' : '';
-      const rowStateCls = m.isActiveModel ? ' active' : (hasActiveModel ? ' inactive' : '');
-      const countdown = fmtCountdown(m.resetsAt);
-      const poolTip = Array.isArray(m.poolModels) && m.poolModels.length > 1
-        ? `Shared pool: ${m.poolModels.join(', ')}`
-        : m.id;
-
-      return `<div class="ctx-quota-row${rowStateCls}" data-testid="ctx-quota-${esc(m.id)}" title="${esc(poolTip)}">
-        <div class="ctx-quota-top">
-          <span class="ctx-quota-name">${esc(m.displayName || m.id)}</span>
-          <span class="ctx-quota-nums">
-            <span class="ctx-quota-pct${level}">${pct}%</span>
-            ${countdown ? `<span data-resets-at="${esc(m.resetsAt)}">· ${esc(countdown)}</span>` : ''}
-          </span>
-        </div>
-        <div class="ctx-quota-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(m.displayName || m.id)} quota remaining">
-          <div class="ctx-quota-fill${level}" style="width:${pct}%"></div>
-        </div>
-      </div>`;
-    }).join('');
-
-    const observedText = quotas.observedAt ? `Snapshot ${fmtAgo(quotas.observedAt)}` : '';
-    const staleNote = quotas.status === 'stale' ? 'Stale snapshot' : '';
-    const footRight = quotas.plan?.quotaNote || staleNote;
-
-    bodyHtml = `<div class="ctx-quota-list">${rows}</div>
-      ${(observedText || footRight) ? `<div class="ctx-quota-foot">
-        <span data-observed-at="${esc(quotas.observedAt || '')}">${esc(observedText)}</span>
-        <span>${esc(footRight)}</span>
-      </div>` : ''}`;
-  } else {
-    bodyHtml = `<div class="ctx-quota-unavail">
-      <span title="${esc(quotas.reason || 'Quota data unavailable')}">Model quotas unavailable</span>
-      <button type="button" class="ctx-link-btn primary" data-action="refresh">Retry</button>
-    </div>`;
-  }
-
-  return `<section class="ctx-section ctx-quotas-card" data-testid="ctx-quotas-card" aria-label="Model quotas">
-    <div class="ctx-section-head">
-      <h2 class="ctx-section-title">Model quotas</h2>
-      ${planMeta}
-    </div>
-    ${warningsHtml}
-    ${bodyHtml}
-  </section>`;
-}
-
 function renderEmptyView(snap) {
   const pickerHtml = store.conversations.length > 0
     ? `<div class="ctx-conv-picker">
@@ -988,7 +896,6 @@ function render() {
       <main class="ctx-main ctx-scope-detail" data-testid="ctx-main"${hoverAttr}>
         <div class="ctx-col-left">
           ${renderBeehiveStage(snap, target)}
-          ${renderQuotasBand(snap)}
         </div>
         <div class="ctx-col-right">
           ${renderHeadroomHero(snap, target)}
@@ -1001,7 +908,6 @@ function render() {
       <main class="ctx-main ctx-scope-detail" data-testid="ctx-main"${hoverAttr}>
         ${renderHeadroomHero(snap, target)}
         ${renderBreakdownLedger(snap, target)}
-        ${renderQuotasBand(snap)}
       </main>`;
   }
 
@@ -1182,17 +1088,6 @@ async function poll({ force = false } = {}) {
     scheduleNextPoll();
   }
 }
-
-setInterval(() => {
-  appEl.querySelectorAll('[data-resets-at]').forEach((el) => {
-    const cd = fmtCountdown(el.dataset.resetsAt);
-    if (cd) el.textContent = `· ${cd}`;
-  });
-  appEl.querySelectorAll('[data-observed-at]').forEach((el) => {
-    const ago = fmtAgo(el.dataset.observedAt);
-    if (ago) el.textContent = `Snapshot ${ago}`;
-  });
-}, COUNTDOWN_TICK_MS);
 
 appEl.addEventListener('click', (e) => {
   const scopeTrigger = e.target.closest('[data-action="toggle-scope"]');
