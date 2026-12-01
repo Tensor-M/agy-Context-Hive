@@ -3,7 +3,7 @@
   "args": ["main.mjs"],
   "restart_policy": "always",
   "display_name": "Context Hive",
-  "description": "Right side-panel monitor for context headroom, usage blocks, subagents, swarms, and model quotas.",
+  "description": "Right side-panel monitor for context headroom, usage blocks, subagents, and swarms.",
   "has_web_ui": true,
   "agent_permissions": {
     "allows_user_interactions": false
