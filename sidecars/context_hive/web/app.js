@@ -33,6 +33,7 @@ const COMPACTION_NOTE_THRESHOLD_PCT = 75;
 const CRITICAL_ANNOUNCE_PCT = 93;
 const ZOOM_STEP = 1.45;
 const ZOOM_MIN_BEES = 10;
+const HIDE_KILLED_KEY = 'ctx-hive-hide-killed';
 
 const BLOCK_ORDER = Object.freeze([
   { key: 'system', label: 'System', expandable: true },
@@ -76,10 +77,29 @@ const ICONS = Object.freeze({
   zoomIn: '<svg class="ctx-icon sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M8 3.5v9"/></svg>',
   zoomOut: '<svg class="ctx-icon sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg>',
   zoomFit: '<svg class="ctx-icon sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3"/></svg>',
+  eye: '<svg class="ctx-icon sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4Z"/><circle cx="8" cy="8" r="1.8"/></svg>',
+  eyeOff: '<svg class="ctx-icon sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 2.2 13.8 13.8"/><path d="M6.3 4.3A6.8 6.8 0 0 1 8 4c3.9 0 6.2 4 6.2 4a11 11 0 0 1-2 2.4"/><path d="M3.8 5.6A11 11 0 0 0 1.8 8s2.3 4 6.2 4a6.8 6.8 0 0 0 1.7-.3"/><path d="M6.7 6.7a1.8 1.8 0 0 0 2.6 2.6"/></svg>',
   alert: '<svg class="ctx-icon sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5 14 13H2L8 2.5Z"/><path d="M8 6.5v3M8 11.2h.01"/></svg>',
 });
 
 const urlParams = new URLSearchParams(window.location.search);
+
+function loadHideKilled() {
+  try {
+    const saved = window.localStorage?.getItem(HIDE_KILLED_KEY);
+    if (saved === '0') return false;
+    if (saved === '1') return true;
+  } catch {
+  }
+  return true;
+}
+
+function saveHideKilled(value) {
+  try {
+    window.localStorage?.setItem(HIDE_KILLED_KEY, value ? '1' : '0');
+  } catch {
+  }
+}
 
 const store = {
   conversationId: '',
@@ -97,6 +117,7 @@ const store = {
   scopeMenuOpen: false,
   hiveViewMode: 'hive',
   hiveZoom: 1,
+  hideKilled: loadHideKilled(),
   expandedBlocks: new Set(),
   hoveredBlock: null,
   hoveredAgentId: null,
@@ -249,6 +270,13 @@ async function apiGetJson(path) {
   }
 }
 
+function getVisibleAgents(snap) {
+  const agents = Array.isArray(snap?.agents) ? snap.agents : [];
+  if (!store.hideKilled) return agents;
+  const live = agents.filter((a) => a.status !== 'killed');
+  return live.length > 0 ? live : agents;
+}
+
 function resolveSelectedTarget(snap) {
   if (!snap || !Array.isArray(snap.agents) || snap.agents.length === 0) return null;
   const hasHive = snap.mode === 'swarm' || snap.mode === 'subagents';
@@ -319,7 +347,7 @@ function renderScopePopover(snap, target) {
     </button>
   </li>`;
 
-  const agentRows = snap.agents.map((agent) => {
+  const agentRows = getVisibleAgents(snap).map((agent) => {
     const isSel = selectedId === agent.id;
     const pct = Math.min(100, Math.max(0, Number(agent.context?.usedPercent || 0)));
     const health = agent.context?.health || 'healthy';
@@ -445,24 +473,41 @@ function renderBeehiveStage(snap, target) {
   if (!snap || (snap.mode !== 'swarm' && snap.mode !== 'subagents') || !snap.hive) return '';
   const counts = snap.hive.counts || {};
   const heading = snap.mode === 'swarm' ? 'Swarm hive' : 'Active agents';
+  const killedCount = snap.agents.filter((a) => a.status === 'killed').length;
+  const liveCount = snap.agents.length - killedCount;
+  const canToggleKilled = killedCount > 0 && liveCount > 0;
+  const visibleAgents = getVisibleAgents(snap);
+
   const summaryParts = [];
   if (counts.working > 0) summaryParts.push(`${counts.working} working`);
   if (counts.waiting > 0) summaryParts.push(`${counts.waiting} waiting`);
   if (counts.done > 0) summaryParts.push(`${counts.done} done`);
   if (counts.error > 0) summaryParts.push(`${counts.error} error`);
-  const summaryText = summaryParts.join(' · ') || `${snap.agents.length} total`;
+  const summaryText = summaryParts.join(' · ') || `${visibleAgents.length} total`;
 
   const selectedId = target?.type === 'agent' ? target.agent.id : 'hive';
   const isHiveView = store.hiveViewMode !== 'list';
+
+  const killedWord = killedCount === 1 ? 'worker' : 'workers';
+  const killedAction = store.hideKilled ? 'Show' : 'Hide';
+  const killedToggleHtml = canToggleKilled
+    ? `<button type="button" class="ctx-killed-toggle${store.hideKilled ? '' : ' showing'}"
+        data-action="toggle-killed" data-testid="ctx-toggle-killed"
+        title="${killedAction} ${killedCount} killed ${killedWord}"
+        aria-label="${killedAction} ${killedCount} killed ${killedWord}">
+        ${store.hideKilled ? ICONS.eye : ICONS.eyeOff}
+        <span>${killedAction} ${killedCount} killed</span>
+      </button>`
+    : '';
 
   let bodyHtml = '';
   let zoomControlsHtml = '';
 
   if (isHiveView) {
-    const layout = computeHoneycombLayout(snap.agents, store.lastHoneycombWidth, store.hiveZoom);
+    const layout = computeHoneycombLayout(visibleAgents, store.lastHoneycombWidth, store.hiveZoom);
     store.lastLayout = layout;
     const { svgHtml, nodesHtml } = renderHoneycombMarkup(layout, selectedId);
-    const showZoom = snap.agents.length > ZOOM_MIN_BEES || layout.mode === 'compact';
+    const showZoom = visibleAgents.length > ZOOM_MIN_BEES || layout.mode === 'compact';
     const zoomed = layout.zoom > 1.01;
 
     if (showZoom) {
@@ -481,7 +526,7 @@ function renderBeehiveStage(snap, target) {
       <div id="ctx-bee-peek" class="ctx-bee-peek hidden" role="tooltip"></div>
     </div>`;
   } else {
-    const rows = snap.agents.map((agent) => {
+    const rows = visibleAgents.map((agent) => {
       const isSel = selectedId === agent.id;
       const pct = Math.min(100, Math.max(0, Number(agent.context?.usedPercent || 0)));
       const health = agent.context?.health || 'healthy';
@@ -540,6 +585,7 @@ function renderBeehiveStage(snap, target) {
         <span class="ctx-inline-meta">${esc(summaryText)}</span>
       </div>
       <div class="ctx-hive-toolbar">
+        ${killedToggleHtml}
         ${zoomControlsHtml}
         <div class="ctx-mode-tabs" role="group" aria-label="Hive layout">
           <button type="button" data-hive-mode="hive" class="ctx-mode-tab${isHiveView ? ' on' : ''}" aria-pressed="${isHiveView ? 'true' : 'false'}">Hive</button>
@@ -1141,6 +1187,27 @@ appEl.addEventListener('click', (e) => {
   if (openFileBtn) {
     e.stopPropagation();
     openWorkspaceFile(openFileBtn.dataset.openFile);
+    return;
+  }
+
+  const toggleKilledBtn = e.target.closest('[data-action="toggle-killed"]');
+  if (toggleKilledBtn) {
+    store.hideKilled = !store.hideKilled;
+    saveHideKilled(store.hideKilled);
+    store.hiveZoom = 1;
+    store.hoveredAgentId = null;
+    if (store.hideKilled && store.snapshot) {
+      const curTarget = resolveSelectedTarget(store.snapshot);
+      if (curTarget?.type === 'agent' && curTarget.agent.status === 'killed') {
+        store.selectedAgentId = 'hive';
+      }
+    }
+    const killedCount = (store.snapshot?.agents || []).filter((a) => a.status === 'killed').length;
+    const word = killedCount === 1 ? 'worker' : 'workers';
+    announceSr(store.hideKilled ? `Hid ${killedCount} killed ${word}.` : `Showing ${killedCount} killed ${word}.`);
+    render();
+    const nextBtn = appEl.querySelector('[data-testid="ctx-toggle-killed"]');
+    if (nextBtn) nextBtn.focus();
     return;
   }
 
